@@ -103,13 +103,9 @@ def get_attn_pad_mask(seq_q, seq_k):
 
 # 生成后续注意力掩码的函数，用于在多头自注意力计算中忽略未来信息
 def get_attn_subsequent_mask(seq):
-    # 获取输入序列的形状 [batch_size, seq_len(len_q), seq_len(len_k)]
-    attn_shape = [seq.size(0), seq.size(1), seq.size(1)]
-    # 使用numpy创建一个上三角矩阵（triu = triangle upper）
-    subsequent_mask = np.triu(np.ones(attn_shape), k=1)
-    # 将numpy数组转换为PyTorch张量，并将数据类型设置为byte（布尔值）
-    subsequent_mask = torch.from_numpy(subsequent_mask).byte()
-    return subsequent_mask # [batch_size, seq_len(len_q), seq_len(len_k)]
+    batch_size, seq_len = seq.shape[:2]
+    subsequent_mask = torch.ones(seq_len, seq_len, dtype=torch.bool, device=seq.device).triu(1)
+    return subsequent_mask.expand(batch_size, -1, -1)
 
     
 class DecoderLayer(nn.Module):
@@ -132,7 +128,6 @@ class DecoderLayer(nn.Module):
         return dec_outputs
 
 n_layers = 6
-device = "cuda" if torch.cuda.is_available() else "cpu"
 class Decoder(nn.Module):
     def __init__(self, vocab_size, max_seq_len, n_layers):
         super(Decoder, self).__init__()
@@ -143,14 +138,14 @@ class Decoder(nn.Module):
 
     def forward(self, dec_inputs):
         # 创建位置信息
-        positions = torch.arange(len(dec_inputs), device=dec_inputs.device).unsqueeze(-1)
+        positions = torch.arange(dec_inputs.size(1), device=dec_inputs.device)
         # 将词嵌入与位置编码相加
-        inputs_embedding = self.src_emb(dec_inputs) + self.pos_emb(positions)
+        dec_outputs = self.src_emb(dec_inputs) + self.pos_emb(positions)
         # 生成自注意力掩码
-        attn_mask = get_attn_subsequent_mask(inputs_embedding).to(device)
+        attn_mask = get_attn_subsequent_mask(dec_inputs)
         # 将输入数据传递给解码器层
         for layer in self.layers:
-            dec_outputs = layer(inputs_embedding, attn_mask)
+            dec_outputs = layer(dec_outputs, attn_mask)
         return dec_outputs
 
 
@@ -165,4 +160,4 @@ class GPT(nn.Module):
         dec_outputs = self.decoder(dec_inputs)
         # 传递给全连接层以生成预测
         logits = self.projection(dec_outputs)
-        return logits   
+        return logits
